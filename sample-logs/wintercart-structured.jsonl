@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-18T10:10:00Z","sourceIp":"203.0.113.77","user":"checkout","action":"token validation","outcome":"success","path":"/api/cart","method":"GET","status":200}
+{"timestamp":"2026-12-18T10:10:04Z","sourceIp":"203.0.113.77","user":"checkout","action":"payment authorization","outcome":"success","path":"/api/payment","method":"POST","status":200}
+{"timestamp":"2026-12-18T10:11:00Z","sourceIp":"2001:db8:abcd:12::42","user":"admin","action":"permission denied","outcome":"failure","path":"/admin/users","method":"GET","status":403}
+{"timestamp":"2026-12-18T10:11:04Z","sourceIp":"2001:db8:abcd:12::42","user":"admin","action":"permission denied","outcome":"failure","path":"/admin/users","method":"GET","status":403}
+{"timestamp":"not-a-time","sourceIp":"198.51.100.42","action":"malformed timestamp fixture","path":"/health","status":200}

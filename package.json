@@ -1,0 +1,29 @@
+{
+  "name": "frostwatch-soc",
+  "private": true,
+  "version": "0.1.0",
+  "description": "FrostWatch SOC — cloud-native, AI-assisted security log intelligence for winter traffic surges.",
+  "workspaces": [
+    "apps/web",
+    "packages/*",
+    "services/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace apps/web run dev",
+    "build": "npm --workspace apps/web run build",
+    "build:backend": "node scripts/build-backend.mjs",
+    "preview": "npm --workspace apps/web run preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "lint": "npm --workspace apps/web run lint",
+    "typecheck": "npm --workspace apps/web run typecheck",
+    "typecheck:all": "npm run typecheck && npx tsc -p services/api/tsconfig.json && npx tsc -p services/processor/tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.51.1",
+    "@types/node": "^22.10.2",
+    "vite": "^6.4.6",
+    "vitest": "^5.1.2"
+  }
+}

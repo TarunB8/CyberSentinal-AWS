@@ -1,0 +1,19 @@
+{
+  "name": "@frostwatch/processor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/handler.ts",
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.716.0",
+    "zod": "^4.6.7",
+    "@aws-sdk/client-dynamodb": "^3.716.0",
+    "@aws-sdk/client-s3": "^3.716.0",
+    "@aws-sdk/lib-dynamodb": "^3.716.0",
+    "@frostwatch/analysis": "file:../../packages/analysis",
+    "@frostwatch/parsers": "file:../../packages/parsers",
+    "@frostwatch/correlation": "file:../../packages/correlation",
+    "@frostwatch/detection": "file:../../packages/detection",
+    "@frostwatch/schema": "file:../../packages/schema"
+  }
+}

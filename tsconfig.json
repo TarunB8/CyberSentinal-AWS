@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@frostwatch/schema": ["packages/schema/src/index.ts"],
+      "@frostwatch/parsers": ["packages/parsers/src/index.ts"],
+      "@frostwatch/detection": ["packages/detection/src/index.ts"],
+      "@frostwatch/correlation": ["packages/correlation/src/index.ts"],
+      "@frostwatch/intelligence": ["packages/intelligence/src/index.ts"],
+      "@frostwatch/analysis": ["packages/analysis/src/index.ts"]
+    }
+  }
+}

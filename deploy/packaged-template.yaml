@@ -1,0 +1,380 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: FrostWatch SOC minimal serverless backend. Deploy only after 
+  explicit approval.
+Parameters:
+  FrontendOrigin:
+    Type: String
+    Default: https://placeholder.amplifyapp.com
+    Description: Comma-separated frontend origins used for API and S3 CORS.
+  BedrockModelId:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+    Description: Model identifier to verify for invocation in ap-south-1 before 
+      enabling.
+  EnableBedrock:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+    - 'true'
+    - 'false'
+    Description: Keep false until model access and cost controls are approved.
+Conditions:
+  BedrockEnabled:
+    Fn::Equals:
+    - Ref: EnableBedrock
+    - 'true'
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+    - arm64
+    Timeout: 30
+    MemorySize: 512
+    Tracing: Active
+    Environment:
+      Variables:
+        ANALYSES_TABLE_NAME:
+          Ref: AnalysesTable
+        LOG_BUCKET_NAME:
+          Fn::Sub: frostwatch-soc-logs-${AWS::AccountId}-${AWS::Region}
+        FRONTEND_ORIGIN:
+          Ref: FrontendOrigin
+        BEDROCK_ENABLED:
+          Ref: EnableBedrock
+        BEDROCK_MODEL_ID:
+          Ref: BedrockModelId
+Resources:
+  LogBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName:
+        Fn::Sub: frostwatch-soc-logs-${AWS::AccountId}-${AWS::Region}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+        - Id: ExpireInputAfter30Days
+          Status: Enabled
+          ExpirationInDays: 30
+          Prefix: private/
+      CorsConfiguration:
+        CorsRules:
+        - AllowedOrigins:
+            Fn::Split:
+            - ','
+            - Ref: FrontendOrigin
+          AllowedMethods:
+          - PUT
+          - GET
+          - HEAD
+          AllowedHeaders:
+          - '*'
+          ExposedHeaders:
+          - ETag
+  AnalysesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: ownerId
+        AttributeType: S
+      - AttributeName: sortKey
+        AttributeType: S
+      - AttributeName: gsi1pk
+        AttributeType: S
+      - AttributeName: gsi1sk
+        AttributeType: S
+      KeySchema:
+      - AttributeName: ownerId
+        KeyType: HASH
+      - AttributeName: sortKey
+        KeyType: RANGE
+      GlobalSecondaryIndexes:
+      - IndexName: EntityIndex
+        KeySchema:
+        - AttributeName: gsi1pk
+          KeyType: HASH
+        - AttributeName: gsi1sk
+          KeyType: RANGE
+        Projection:
+          ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName:
+        Fn::Sub: frostwatch-users-${AWS::StackName}
+      UsernameAttributes:
+      - email
+      AutoVerifiedAttributes:
+      - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+        - Name: verified_email
+          Priority: 1
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId:
+        Ref: UserPool
+      ClientName: frostwatch-web
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+      - ALLOW_USER_SRP_AUTH
+      - ALLOW_REFRESH_TOKEN_AUTH
+  FrostWatchHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+        - http://localhost:5173
+        - http://127.0.0.1:5173
+        AllowHeaders:
+        - authorization
+        - content-type
+        AllowMethods:
+        - GET
+        - POST
+        - PATCH
+        - OPTIONS
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            JwtConfiguration:
+              issuer:
+                Fn::Sub: 
+                  https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience:
+              - Ref: UserPoolClient
+            IdentitySource: $request.header.Authorization
+      AccessLogSettings:
+        DestinationArn:
+          Fn::GetAtt:
+          - ApiAccessLogGroup
+          - Arn
+        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength"}'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: 
+        s3://frostwatch-deploy-artifacts-059839071312-e10dd277/frostwatch-route-fix/1faf32c545d250b90f17965f9e4a3fbf
+      Handler: index.handler
+      Description: Authenticated FrostWatch API with scoped upload URLs and 
+        incident APIs.
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action:
+          - s3:PutObject
+          - s3:DeleteObject
+          Resource:
+            Fn::Sub: 
+              arn:${AWS::Partition}:s3:::frostwatch-soc-logs-${AWS::AccountId}-${AWS::Region}/private/*
+        - Effect: Allow
+          Action: s3:ListBucket
+          Resource:
+            Fn::Sub: 
+              arn:${AWS::Partition}:s3:::frostwatch-soc-logs-${AWS::AccountId}-${AWS::Region}
+          Condition:
+            StringLike:
+              s3:prefix:
+              - private/*
+      - Statement:
+        - Effect: Allow
+          Action:
+          - dynamodb:GetItem
+          - dynamodb:PutItem
+          - dynamodb:UpdateItem
+          - dynamodb:DeleteItem
+          - dynamodb:Query
+          Resource:
+          - Fn::GetAtt:
+            - AnalysesTable
+            - Arn
+          - Fn::Sub: ${AnalysesTable.Arn}/index/*
+      - Fn::If:
+        - BedrockEnabled
+        - Statement:
+          - Effect: Allow
+            Action: bedrock:Converse
+            Resource:
+              Fn::Sub: 
+                arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
+        - Ref: AWS::NoValue
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: FrostWatchHttpApi
+            Path: /{proxy+}
+            Method: ANY
+            Auth:
+              Authorizer: CognitoAuthorizer
+        Options:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: FrostWatchHttpApi
+            Path: /{proxy+}
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+  ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: 
+        s3://frostwatch-deploy-artifacts-059839071312-e10dd277/frostwatch-route-fix/bff941001367b090f9d90024fc4c3213
+      Handler: index.handler
+      Description: Bounded S3 log processor for normalization, detection and 
+        correlation.
+      Timeout: 120
+      MemorySize: 1024
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action: s3:GetObject
+          Resource:
+            Fn::Sub: 
+              arn:${AWS::Partition}:s3:::frostwatch-soc-logs-${AWS::AccountId}-${AWS::Region}/private/*
+      - Statement:
+        - Effect: Allow
+          Action:
+          - dynamodb:GetItem
+          - dynamodb:PutItem
+          - dynamodb:UpdateItem
+          - dynamodb:Query
+          Resource:
+          - Fn::GetAtt:
+            - AnalysesTable
+            - Arn
+          - Fn::Sub: ${AnalysesTable.Arn}/index/*
+      Events:
+        LogUpload:
+          Type: S3
+          Properties:
+            Bucket:
+              Ref: LogBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                - Name: prefix
+                  Value: private/
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/apigateway/${AWS::StackName}
+      RetentionInDays: 7
+    DeletionPolicy: Retain
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/lambda/${ApiFunction}
+      RetentionInDays: 7
+    DeletionPolicy: Retain
+  ProcessorFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/lambda/${ProcessorFunction}
+      RetentionInDays: 7
+    DeletionPolicy: Retain
+  ApiFunctionErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: FrostWatch API Lambda errors detected.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value:
+          Ref: ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+  ProcessorFunctionErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: FrostWatch processor Lambda errors detected.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value:
+          Ref: ProcessorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+  ApiGateway5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: FrostWatch HTTP API server errors detected.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+      - Name: ApiId
+        Value:
+          Ref: FrostWatchHttpApi
+      - Name: Stage
+        Value: $default
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+Outputs:
+  ApiUrl:
+    Description: Authenticated HTTP API endpoint.
+    Value:
+      Fn::Sub: 
+        https://${FrostWatchHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  LogBucketName:
+    Description: Private S3 bucket for bounded log input and evidence.
+    Value:
+      Ref: LogBucket
+  AnalysesTableName:
+    Value:
+      Ref: AnalysesTable
+  UserPoolId:
+    Value:
+      Ref: UserPool
+  UserPoolClientId:
+    Value:
+      Ref: UserPoolClient

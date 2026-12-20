@@ -1,0 +1,11 @@
+import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+const filename = process.argv[2];
+if (!filename) throw new Error('Usage: node scripts/check-log.mjs <file>');
+const bundle = await build({ entryPoints: ['packages/analysis/src/index.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
+const { analyzeFiles } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const content = await readFile(filename, 'utf8');
+const started = Date.now();
+const result = analyzeFiles([{ fileName: path.basename(filename), content }]);
+console.log(JSON.stringify({ fileName: path.basename(filename), bytes: Buffer.byteLength(content), durationMs: Date.now() - started, parseReports: result.parseReports.map(({ sha256, ...report }) => report), events: result.events.length, withTimestamp: result.events.filter((event) => event.eventTimestamp).length, withIp: result.events.filter((event) => event.sourceIp).length, withHttpRequest: result.events.filter((event) => event.requestPath).length, findings: result.findings.length, incidents: result.incidents.length, largestItemBytes: Math.max(...[...result.events, ...result.findings, ...result.incidents, ...result.ipProfiles].map((item) => Buffer.byteLength(JSON.stringify(item)))) }, null, 2));
